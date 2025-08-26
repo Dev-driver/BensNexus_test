@@ -407,7 +407,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _initGeolocation() async {
     bool serviceEnabled;
-    LocationPermission permission;
 
     // Vérifier si les services de localisation sont activés.
     serviceEnabled = await Geolocator.isLocationServiceEnabled();
@@ -416,70 +415,135 @@ class _HomeScreenState extends State<HomeScreen> {
         await _showExitDialog('Service de localisation désactivé',
             'Veuillez activer la géolocalisation pour utiliser l\'application.');
       }
-      return; // L'application se fermera via le dialogue.
+      return;
     }
 
-    permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) {
-        // L'utilisateur a explicitement refusé la permission.
-        await _showExitDialog('Permission de localisation refusée',
-            'Cette permission est obligatoire pour le fonctionnement de l\'application.');
-        return; // L'application se fermera via le dialogue.
+    // Demander la permission "pendant l'utilisation" d'abord.
+    // C'est une bonne pratique avant de demander "toujours autoriser".
+    var status = await Permission.locationWhenInUse.request();
+
+    if (status.isGranted) {
+      // L'utilisateur a au moins accordé la permission "pendant l'utilisation".
+      _startLocationStream();
+
+      // Vérifier si on peut obtenir "toujours autoriser" pour le suivi en arrière-plan.
+      var alwaysStatus = await Permission.locationAlways.status;
+      if (!alwaysStatus.isGranted) {
+        if (mounted) {
+          // On propose à l'utilisateur d'activer la permission "Toujours" pour un meilleur suivi.
+          await showDialog(
+            context: context,
+            builder: (BuildContext context) => AlertDialog(
+              title: const Text('Améliorer le suivi de localisation'),
+              content: const Text(
+                  'Pour garantir un suivi fiable même lorsque l\'application est en arrière-plan, veuillez mettre à jour la permission vers "Toujours autoriser" dans les paramètres.'),
+              actions: <Widget>[
+                TextButton(
+                  child: const Text('Plus tard'),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+                ElevatedButton(
+                  child: const Text('Ouvrir les paramètres'),
+                  onPressed: () async {
+                    Navigator.of(context).pop();
+                    // Ouvre les paramètres de l'application pour que l'utilisateur puisse changer manuellement.
+                    await openAppSettings();
+                  },
+                ),
+              ],
+            ),
+          );
+        }
       }
-    }
-
-    if (permission == LocationPermission.deniedForever) {
+    } else if (status.isPermanentlyDenied) {
+      // L'utilisateur a refusé de manière permanente.
       if (mounted) {
-        // L'utilisateur a refusé la permission de manière permanente.
-        // On le guide vers les paramètres.
-        await showDialog(
-          context: context,
-          barrierDismissible: false, // L'utilisateur doit faire un choix
-          builder: (BuildContext context) => AlertDialog(
-            title: const Text('Permission de localisation requise'),
-            content: const Text(
-                'La permission de localisation a été refusée de manière permanente. Veuillez l\'activer dans les paramètres pour utiliser l\'application.'),
-            actions: <Widget>[
-              TextButton(
-                child: const Text('Quitter'),
-                onPressed: () {                  
-                  Navigator.of(context).pop(); // Ferme juste la boite de dialogue
-                  // Sur le web, on ne peut pas fermer l'onglet, donc on ne fait rien de plus.
-                  if (!kIsWeb) {
-                    if (Platform.isAndroid) {
-                      SystemNavigator.pop();
-                    } else if (Platform.isIOS) {
-                      // ATTENTION: exit(0) est fortement déconseillé par Apple et
-                      // peut mener au rejet de l'application sur l'App Store.
-                      exit(0); // À utiliser avec prudence.
-                    }
-                  }
-                },
-              ),
-              TextButton(
-                child: const Text('Ouvrir les paramètres'),
-                onPressed: () => openAppSettings(),
-              ),
-            ],
-          ),
-        );
+        await _showSettingsDialog();
       }
-      return; // Bloque l'exécution jusqu'à ce que l'utilisateur agisse.
+    } else {
+      // L'utilisateur a refusé la permission de base. L'application ne peut pas fonctionner.
+      await _showExitDialog('Permission de localisation requise',
+          'L\'application a besoin d\'accéder à votre position pour fonctionner. L\'application va maintenant se fermer.');
+    }
+  }
+
+  void _startLocationStream() {
+    late LocationSettings locationSettings;
+
+    if (kIsWeb) {
+      locationSettings = const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 100,
+      );
+    } else if (Platform.isAndroid) {
+      locationSettings = AndroidSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 100,
+          forceLocationManager: true,
+          // Configuration de la notification pour le service de premier plan
+          foregroundNotificationConfig: const ForegroundNotificationConfig(
+            notificationTitle: "Suivi de la mission en cours",
+            notificationText: "BensNexus utilise votre position pour suivre l'avancement de la livraison.",
+            // IMPORTANT: Vous devez ajouter une icône de notification nommée 'notification_icon'
+            // dans vos ressources Android (android/app/src/main/res/drawable).
+            notificationIcon: AndroidResource(name: 'notification_icon', defType: 'drawable'),
+            enableWakeLock: true, // Garde le CPU actif pour un suivi fiable
+          ));
+    } else if (Platform.isIOS) {
+      locationSettings = AppleSettings(
+        accuracy: LocationAccuracy.high,
+        activityType: ActivityType.automotiveNavigation,
+        distanceFilter: 100,
+        pauseLocationUpdatesAutomatically: false,
+        // Affiche l'indicateur bleu sur iOS quand l'app est en arrière-plan
+        showBackgroundLocationIndicator: true,
+      );
+    } else {
+      // Paramètres par défaut pour d'autres plateformes
+      locationSettings = const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 100);
     }
 
-    // Les permissions sont accordées, on peut continuer.
-    const LocationSettings locationSettings = LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 100, // en mètres, pour ne pas envoyer de données trop souvent
-    );
-
-    _positionStreamSubscription = Geolocator.getPositionStream(locationSettings: locationSettings).listen(
+    _positionStreamSubscription =
+        Geolocator.getPositionStream(locationSettings: locationSettings).listen(
       (Position position) => _sendGeolocation(position),
       onError: (e) {
         debugPrint('Erreur de géolocalisation: $e');
       },
+    );
+  }
+
+  Future<void> _showSettingsDialog() async {
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('Permission de localisation requise'),
+        content: const Text(
+            'La permission de localisation a été refusée de manière permanente. Veuillez l\'activer dans les paramètres pour utiliser l\'application.'),
+        actions: <Widget>[
+          TextButton(
+            child: const Text('Quitter'),
+            onPressed: () {
+              Navigator.of(context).pop();
+              if (!kIsWeb) {
+                if (Platform.isAndroid) {
+                  SystemNavigator.pop();
+                } else if (Platform.isIOS) {
+                  exit(0);
+                }
+              }
+            },
+          ),
+          ElevatedButton(
+            child: const Text('Ouvrir les paramètres'),
+            onPressed: () {
+              openAppSettings();
+              Navigator.of(context).pop();
+            },
+          ),
+        ],
+      ),
     );
   }
 
