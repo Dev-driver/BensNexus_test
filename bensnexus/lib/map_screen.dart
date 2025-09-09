@@ -87,32 +87,20 @@ class _MapScreenState extends State<MapScreen> {
         if (_routeCoordinates.isNotEmpty) {
           _initialCameraPosition = _routeCoordinates.first;
 
-          // Ajouter un marqueur pour chaque point du trajet
-          for (var i = 0; i < _routeCoordinates.length; i++) {
-            final point = _routeCoordinates[i];
-            String title;
-            BitmapDescriptor icon;
+          // Ajouter un marqueur pour le début et la fin du trajet pour de meilleures performances.
+          _markers.add(Marker(
+            markerId: const MarkerId('start_point'),
+            position: _routeCoordinates.first,
+            infoWindow: const InfoWindow(title: 'Début du trajet'),
+            icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
+          ));
 
-            if (i == 0) {
-              title = 'Début du trajet';
-              icon = BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen);
-            } else if (i == _routeCoordinates.length - 1) {
-              title = 'Dernière position';
-              icon = BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed);
-            } else {
-              // Utiliser des marqueurs plus petits pour les points intermédiaires
-              // Pour les différencier, on peut les rendre semi-transparents ou utiliser une autre couleur
-              title = 'Point ${i + 1}';
-              icon = BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange);
-            }
-
-            _markers.add(Marker(
-              markerId: MarkerId('point_$i'),
-              position: point,
-              infoWindow: InfoWindow(title: title, snippet: 'Lat: ${point.latitude.toStringAsFixed(4)}, Lng: ${point.longitude.toStringAsFixed(4)}'),
-              icon: icon,
-            ));
-          }
+          _markers.add(Marker(
+            markerId: const MarkerId('end_point'),
+            position: _routeCoordinates.last,
+            infoWindow: const InfoWindow(title: 'Dernière position'),
+            icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
+          ));
 
           final polyline = Polyline(
             polylineId: const PolylineId('route'),

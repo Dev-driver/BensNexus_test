@@ -27,9 +27,6 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _initializeApp() async {
-    // Un petit délai pour mieux voir l'animation (à supprimer en production)
-    await Future.delayed(const Duration(seconds: 2)); 
-    
     final prefs = await SharedPreferences.getInstance();
     final alreadyOpened = prefs.getBool('alreadyOpened') ?? false;
 
@@ -89,21 +86,14 @@ class _AuthGateState extends State<AuthGate> {
 }
 
 /// Un widget qui détermine l'écran à afficher en fonction du rôle de l'utilisateur.
-class RoleDispatcher extends StatefulWidget {
+class RoleDispatcher extends StatelessWidget {
   final User user;
   const RoleDispatcher({super.key, required this.user});
 
   @override
-  State<RoleDispatcher> createState() => _RoleDispatcherState();
-}
-
-class _RoleDispatcherState extends State<RoleDispatcher> {
-  final UserService _userService = UserService();
-
-  @override
   Widget build(BuildContext context) {
     return FutureBuilder<String>(
-      future: _userService.getUserRole(widget.user),
+      future: UserService().getUserRole(user),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return Scaffold(body: Center(child: LoadingAnimationWidget.threeArchedCircle(color: Theme.of(context).primaryColor, size: 50)));

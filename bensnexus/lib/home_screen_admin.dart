@@ -2,6 +2,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:bensnexus/map_screen.dart';
 import 'package:bensnexus/commun/authentification/screen/auth_screen.dart';
+import 'package:bensnexus/client/all_operations_screen.dart';
+import 'package:bensnexus/client/clients_list_screen.dart';
 import 'package:flutter/material.dart';
 
 class HomeScreenAdmin extends StatefulWidget {
@@ -18,6 +20,9 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
   Stream<QuerySnapshot>? _ongoingOperationsStream;
   Stream<QuerySnapshot>? _archivableOperationsStream;
 
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
   @override
   void initState() {
     super.initState();
@@ -30,6 +35,21 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
         .collection('ops_ligne_transport')
         .where('statut_driver', isEqualTo: 'Déchargement terminé')
         .snapshots();
+
+    _searchController.addListener(_onSearchChanged);
+  }
+
+  @override
+  void dispose() {
+    _searchController.removeListener(_onSearchChanged);
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged() {
+    setState(() {
+      _searchQuery = _searchController.text;
+    });
   }
 
   Future<void> _archiveOperation(String operationDocId) async {
@@ -74,6 +94,37 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
     }
   }
 
+  Future<void> _showArchiveConfirmationDialog(String operationDocId) async {
+    if (!mounted) return;
+
+    return showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Confirmer l\'archivage'),
+          content: const Text(
+              'Voulez-vous vraiment archiver cette opération ? Elle sera déplacée dans l\'historique.'),
+          actions: <Widget>[
+            TextButton(
+              child: const Text('Annuler'),
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+            ),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              child: const Text('Archiver'),
+              onPressed: () {
+                Navigator.of(dialogContext).pop(); // Fermer le dialogue
+                _archiveOperation(operationDocId); // Procéder à l'archivage
+              },
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -99,6 +150,67 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
       body: ListView(
         padding: const EdgeInsets.all(8.0),
         children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 8.0),
+            child: TextField(
+              controller: _searchController,
+              decoration: InputDecoration(
+                labelText: 'Rechercher (Chauffeur, Tracteur, ID...)',
+                prefixIcon: const Icon(Icons.search),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10.0),
+                ),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: () => _searchController.clear())
+                    : null,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 4.0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(MaterialPageRoute(
+                        builder: (context) => const AllOperationsScreen(),
+                      ));
+                    },
+                    icon: const Icon(Icons.list_alt),
+                    label: const Text('Opérations'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color.fromARGB(255, 169, 5, 5),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(MaterialPageRoute(
+                        builder: (context) => const ClientsListScreen(),
+                      ));
+                    },
+                    icon: const Icon(Icons.people),
+                    label: const Text('Clients'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color.fromARGB(255, 169, 5, 5),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           _buildSectionTitle(context, 'Opérations à Archiver'),
           _buildOperationsList(_archivableOperationsStream, showArchiveButton: true),
           const SizedBox(height: 16),
@@ -138,7 +250,29 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
           ));
         }
 
-        final operations = snapshot.data!.docs;
+        var operations = snapshot.data!.docs;
+
+        if (_searchQuery.isNotEmpty) {
+          final query = _searchQuery.toLowerCase();
+          operations = operations.where((doc) {
+            final data = doc.data() as Map<String, dynamic>;
+            final driverName = (data['Driver'] as String? ?? '').toLowerCase();
+            final tractorCode = (data['Tracteur'] as String? ?? '').toLowerCase();
+            final idLigne =
+                (data['ID_Ligne_Transport'] as String? ?? '').toLowerCase();
+            final refLigne =
+                (data['Ref_Ligne_Transport'] as String? ?? '').toLowerCase();
+
+            return driverName.contains(query) ||
+                tractorCode.contains(query) ||
+                idLigne.contains(query) ||
+                refLigne.contains(query);
+          }).toList();
+        }
+
+        if (operations.isEmpty && _searchQuery.isNotEmpty) {
+          return const Center(child: Padding(padding: EdgeInsets.all(16.0), child: Text('Aucun résultat pour cette recherche.')));
+        }
 
         return Column(
           children: operations.map((doc) {
@@ -272,7 +406,8 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
                     if (showArchiveButton) ...[
                       const SizedBox(width: 8),
                       ElevatedButton.icon(
-                        onPressed: canArchive ? () => _archiveOperation(docId) : null,
+                        onPressed:
+                            canArchive ? () => _showArchiveConfirmationDialog(docId) : null,
                         icon: const Icon(Icons.inventory_2),
                         label: const Text('Archiver'),
                         style: ElevatedButton.styleFrom(

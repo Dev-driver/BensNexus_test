@@ -153,8 +153,9 @@ class _AuthScreenState extends State<AuthScreen> {
   void _navigateToOtpScreen(String verificationId, String phoneNumber, int? resendToken) async {
     setState(() => _isLoading = false);
     if (mounted) {
-      // Navigue vers l'écran OTP et attend le code en retour
-      final otpCode = await Navigator.push<String>(
+      // Navigue vers l'écran OTP. La vérification et la navigation ultérieure
+      // sont gérées par OtpScreen et AuthGate.
+      Navigator.push(
         context,
         MaterialPageRoute(
           builder: (context) => OtpScreen(
@@ -164,25 +165,6 @@ class _AuthScreenState extends State<AuthScreen> {
           ),
         ),
       );
-
-      // Si l'utilisateur a entré un code et est revenu
-      if (otpCode != null && otpCode.isNotEmpty) {
-        setState(() => _isLoading = true);
-        try {
-          PhoneAuthCredential credential = PhoneAuthProvider.credential(
-            verificationId: verificationId,
-            smsCode: otpCode,
-          );
-          final userCredential = await _auth.signInWithCredential(credential);
-          await _onAuthSuccess(userCredential);
-        } on FirebaseAuthException {
-          _handleError("Le code OTP est incorrect ou a expiré. Veuillez réessayer.");
-        } finally {
-          if (mounted) {
-            setState(() => _isLoading = false);
-          }
-        }
-      }
     }
   }
 

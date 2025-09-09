@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:bensnexus/commun/authentification/screen/auth_screen.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -14,6 +15,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _StatusInfo {
   const _StatusInfo({required this.label, required this.icon, required this.color});
@@ -47,6 +50,10 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _tracteur, _driverName, _refLigneTransport;
   String? _idLigneTransport;
 
+  // Connectivité et cache GPS
+  StreamSubscription<ConnectivityResult>? _connectivitySubscription;
+  bool _isOnline = true;
+
   final List<_StatusInfo> _statuses = const [
     _StatusInfo(label: 'En Chargement', icon: Icons.unarchive_outlined, color: Colors.red),
     _StatusInfo(label: 'En route', icon: Icons.local_shipping, color: Colors.orange),
@@ -73,12 +80,14 @@ class _HomeScreenState extends State<HomeScreen> {
           .limit(1)
           .snapshots();
     }
+    _initConnectivity();
   }
 
   @override
   void dispose() {
     _positionStreamSubscription?.cancel();
     _audioRecorder.dispose();
+    _connectivitySubscription?.cancel();
     super.dispose();
   }
 
@@ -473,12 +482,12 @@ class _HomeScreenState extends State<HomeScreen> {
     if (kIsWeb) {
       locationSettings = const LocationSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 100,
+        distanceFilter: 200,
       );
     } else if (Platform.isAndroid) {
       locationSettings = AndroidSettings(
           accuracy: LocationAccuracy.high,
-          distanceFilter: 100,
+          distanceFilter: 200,
           forceLocationManager: true,
           // Configuration de la notification pour le service de premier plan
           foregroundNotificationConfig: const ForegroundNotificationConfig(
@@ -493,14 +502,14 @@ class _HomeScreenState extends State<HomeScreen> {
       locationSettings = AppleSettings(
         accuracy: LocationAccuracy.high,
         activityType: ActivityType.automotiveNavigation,
-        distanceFilter: 100,
+        distanceFilter: 200,
         pauseLocationUpdatesAutomatically: false,
         // Affiche l'indicateur bleu sur iOS quand l'app est en arrière-plan
         showBackgroundLocationIndicator: true,
       );
     } else {
       // Paramètres par défaut pour d'autres plateformes
-      locationSettings = const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 100);
+      locationSettings = const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 200);
     }
 
     _positionStreamSubscription =
@@ -510,6 +519,79 @@ class _HomeScreenState extends State<HomeScreen> {
         debugPrint('Erreur de géolocalisation: $e');
       },
     );
+  }
+
+  Future<void> _initConnectivity() async {
+    final connectivity = Connectivity();
+    final current = await connectivity.checkConnectivity();
+    _isOnline = current != ConnectivityResult.none;
+    if (_isOnline) {
+      await _flushCachedGeolocations();
+    }
+    _connectivitySubscription = connectivity.onConnectivityChanged.listen((result) async {
+      final wasOnline = _isOnline;
+      _isOnline = result != ConnectivityResult.none;
+      if (_isOnline && !wasOnline) {
+        await _flushCachedGeolocations();
+      }
+    }) as StreamSubscription<ConnectivityResult>?;
+  }
+
+  Future<void> _cacheGeolocation(Position position) async {
+    if (_tracteur == null || _idLigneTransport == null || _refLigneTransport == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final item = {
+        'Tracteur': _tracteur,
+        'id-ligne-transport': _idLigneTransport,
+        'Ref_Ligne_Transport': _refLigneTransport,
+        'lat': position.latitude,
+        'lng': position.longitude,
+        'timestamp': DateTime.now().millisecondsSinceEpoch,
+      };
+      final List<String> cache = prefs.getStringList('gps_cache') ?? [];
+      cache.add(jsonEncode(item));
+      // Limiter la taille du cache pour éviter une croissance illimitée
+      const maxCache = 1000;
+      if (cache.length > maxCache) {
+        cache.removeRange(0, cache.length - maxCache);
+      }
+      await prefs.setStringList('gps_cache', cache);
+    } catch (e) {
+      debugPrint('Erreur lors de la mise en cache de la géolocalisation: $e');
+    }
+  }
+
+  Future<void> _flushCachedGeolocations() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final List<String> cache = prefs.getStringList('gps_cache') ?? [];
+      if (cache.isEmpty) return;
+
+      final batch = _firestore.batch();
+      final col = _firestore.collection('ops_ligne_gps');
+
+      for (final itemStr in cache) {
+        final Map<String, dynamic> item = jsonDecode(itemStr) as Map<String, dynamic>;
+        final double lat = (item['lat'] as num).toDouble();
+        final double lng = (item['lng'] as num).toDouble();
+        final int ts = item['timestamp'] as int;
+
+        final docRef = col.doc();
+        batch.set(docRef, {
+          'Tracteur': item['Tracteur'],
+          'id-ligne-transport': item['id-ligne-transport'],
+          'Ref_Ligne_Transport': item['Ref_Ligne_Transport'],
+          'position': GeoPoint(lat, lng),
+          'timestamp': Timestamp.fromMillisecondsSinceEpoch(ts),
+        });
+      }
+
+      await batch.commit();
+      await prefs.remove('gps_cache');
+    } catch (e) {
+      debugPrint("Erreur lors de l'envoi du cache GPS: $e");
+    }
   }
 
   Future<void> _showSettingsDialog() async {
@@ -525,13 +607,10 @@ class _HomeScreenState extends State<HomeScreen> {
           TextButton(
             child: const Text('Quitter'),
             onPressed: () {
-              Navigator.of(context).pop();
+              Navigator.of(context).pop(); // Ferme juste le dialogue
               if (!kIsWeb) {
-                if (Platform.isAndroid) {
-                  SystemNavigator.pop();
-                } else if (Platform.isIOS) {
-                  exit(0);
-                }
+                // Sur Android, `SystemNavigator.pop()` ferme l'application.
+                if (Platform.isAndroid) SystemNavigator.pop();
               }
             },
           ),
@@ -559,16 +638,10 @@ class _HomeScreenState extends State<HomeScreen> {
           actions: <Widget>[
             TextButton(
               child: const Text('Quitter'),
-              onPressed: () {
+              onPressed: () { // Sur iOS, on ne force pas la fermeture. On laisse l'utilisateur le faire.
                 Navigator.of(context).pop(); // Ferme le dialogue
                 if (!kIsWeb) {
-                  if (Platform.isAndroid) {
-                    SystemNavigator.pop();
-                  } else if (Platform.isIOS) {
-                    // ATTENTION: exit(0) est fortement déconseillé par Apple et
-                    // peut mener au rejet de l'application sur l'App Store.
-                    exit(0);
-                  }
+                  if (Platform.isAndroid) SystemNavigator.pop();
                 }
               },
             ),
@@ -588,6 +661,11 @@ class _HomeScreenState extends State<HomeScreen> {
       return; // Ne pas envoyer les données.
     }
 
+    if (!_isOnline) {
+      await _cacheGeolocation(position);
+      return;
+    }
+
     try {
       await _firestore.collection('ops_ligne_gps').add({
         'Tracteur': _tracteur,
@@ -600,6 +678,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // Affiche une erreur dans la console si l'envoi échoue,
       // sans interrompre l'utilisateur.
       debugPrint("Erreur lors de l'envoi de la géolocalisation: $e");
+      await _cacheGeolocation(position);
     }
   }
 
@@ -652,24 +731,23 @@ class _HomeScreenState extends State<HomeScreen> {
           }
 
           final doc = snapshot.data!.docs.first;
-          _operationDocId = doc.id;
           final data = doc.data() as Map<String, dynamic>;
 
-          // Mettre à jour les informations pour la géolocalisation à chaque reconstruction
-          // pour s'assurer qu'elles sont toujours à jour.
-          _tracteur = data['Tracteur'] as String?;
-          _driverName = data['Driver'] as String?;
-          _idLigneTransport = data['ID_Ligne_Transport'] as String?;
-          _refLigneTransport = data['Ref_Ligne_Transport'] as String?;
+          // Pour éviter les effets de bord dans `build`, on met à jour l'état ici
+          // et on démarre la géolocalisation si nécessaire.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              _operationDocId = doc.id;
+              _tracteur = data['Tracteur'] as String?;
+              _driverName = data['Driver'] as String?;
+              _idLigneTransport = data['ID_Ligne_Transport'] as String?;
+              _refLigneTransport = data['Ref_Ligne_Transport'] as String?;
 
-          // Démarrer la géolocalisation si ce n'est pas déjà fait
-          if (_positionStreamSubscription == null) {
-            // On vérifie une nouvelle fois ici car les champs peuvent être nuls
-            // et on ne veut démarrer le stream qu'une seule fois avec des données valides.
-            if (_tracteur != null && _idLigneTransport != null) {
-              _initGeolocation();
+              if (_positionStreamSubscription == null && _tracteur != null && _idLigneTransport != null) {
+                _initGeolocation();
+              }
             }
-          }
+          });
 
           return _buildUI(context, data);
         },
@@ -940,10 +1018,10 @@ class _HomeScreenState extends State<HomeScreen> {
         VoidCallback? onPressedAction;
 
         if (isEnabled) {
-          // Demande un justificatif au passage à "En route"
-          if (statusInfo.label == 'En route') {
+          // Demande un justificatif au passage à "En Chargement"
+          if (statusInfo.label == 'En Chargement') {
             onPressedAction = () => _updateStatusWithOptionalProof(
-                  newStatus: 'En route', // Le nouveau statut
+                  newStatus: 'En Chargement', // Le nouveau statut
                   proofFieldName: 'Upload_Chargement', // Le champ pour les justificatifs de chargement
                   statusFieldName: 'statut_driver',
                 );

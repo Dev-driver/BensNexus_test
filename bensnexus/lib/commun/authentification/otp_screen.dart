@@ -69,7 +69,8 @@ class _OtpScreenState extends State<OtpScreen> {
       await _auth.signInWithCredential(credential);
 
       if (mounted) {
-        Navigator.of(context).pushReplacementNamed('/driver');
+        // On retire toutes les routes jusqu'à la première. AuthGate se chargera de la redirection.
+        Navigator.of(context).popUntil((route) => route.isFirst);
       }
     } on FirebaseAuthException {
       setState(() {
