@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:bensnexus/home_screen.dart';
 import 'package:pinput/pinput.dart';
 
 class OtpScreen extends StatefulWidget {
@@ -69,16 +70,26 @@ class _OtpScreenState extends State<OtpScreen> {
       await _auth.signInWithCredential(credential);
 
       if (mounted) {
-        // On retire toutes les routes jusqu'à la première. AuthGate se chargera de la redirection.
-        Navigator.of(context).popUntil((route) => route.isFirst);
+        // Conformément à la demande, on redirige directement vers HomeScreen
+        // après une authentification OTP réussie.
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
+          (route) => false,
+        );
       }
-    } on FirebaseAuthException {
+    } on FirebaseAuthException catch (e) {
+      String errorMessage;
+      if (e.code == 'invalid-verification-code') {
+        errorMessage = "Le code OTP est incorrect. Veuillez réessayer.";
+      } else {
+        errorMessage = "Une erreur est survenue lors de la vérification.";
+      }
       setState(() {
-        _errorMessage = "Code OTP invalide ou expiré. Veuillez réessayer.";
+        _errorMessage = errorMessage;
       });
     } catch (e) {
       setState(() {
-        _errorMessage = "Une erreur inattendue s'est produite.";
+        _errorMessage = "Une erreur inattendue s'est produite. Veuillez réessayer.";
       });
     } finally {
       if (mounted) {

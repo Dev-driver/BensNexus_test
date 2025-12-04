@@ -1,9 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:bensnexus/MailAlert.dart';
+import 'package:bensnexus/proof_viewer_screen.dart';
 import 'package:bensnexus/map_screen.dart';
 import 'package:bensnexus/commun/authentification/screen/auth_screen.dart';
 import 'package:bensnexus/client/all_operations_screen.dart';
 import 'package:bensnexus/client/clients_list_screen.dart';
+import 'package:bensnexus/history_screen.dart';
 import 'package:flutter/material.dart';
 
 class HomeScreenAdmin extends StatefulWidget {
@@ -12,6 +15,25 @@ class HomeScreenAdmin extends StatefulWidget {
   @override
   State<HomeScreenAdmin> createState() => _HomeScreenAdminState();
 }
+
+class _StatusInfo {
+  const _StatusInfo({required this.label, required this.icon, required this.color});
+  final String label;
+  final IconData icon;
+  final Color color;
+}
+
+const List<_StatusInfo> _statuses = [
+  _StatusInfo(label: 'En Chargement', icon: Icons.unarchive_outlined, color: Colors.red),
+  _StatusInfo(label: 'En route', icon: Icons.local_shipping, color: Colors.orange),
+  _StatusInfo(label: 'Arrivé sur site', icon: Icons.location_on, color: Colors.blue),
+  _StatusInfo(label: 'Déchargement terminé', icon: Icons.archive_outlined, color: Colors.green),
+];
+
+const List<_StatusInfo> _returnStatuses = [
+  _StatusInfo(label: 'En retour', icon: Icons.u_turn_left, color: Colors.purple),
+  _StatusInfo(label: 'Arrivé en restitution', icon: Icons.local_parking, color: Colors.teal),
+];
 
 class _HomeScreenAdminState extends State<HomeScreenAdmin> {
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -55,6 +77,7 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
   Future<void> _archiveOperation(String operationDocId) async {
     final DocumentReference originalDocRef =
         _firestore.collection('ops_ligne_transport').doc(operationDocId);
+    Map<String, dynamic>? operationDataForNotification;
     try {
       // Utiliser une transaction pour garantir la cohérence des données.
       await _firestore.runTransaction((transaction) async {
@@ -66,6 +89,7 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
         }
 
         final operationData = docSnapshot.data() as Map<String, dynamic>;
+        operationDataForNotification = operationData; // Sauvegarder les données pour la notification
 
         // 2. Créer un nouveau document dans la collection 'historique'.
         final Map<String, dynamic> historicData = {
@@ -80,6 +104,20 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
         // 3. Supprimer le document de la collection originale.
         transaction.delete(originalDocRef);
       });
+
+      // Après la transaction réussie, envoyer la notification
+      if (operationDataForNotification != null) {
+        final String? idLigne = operationDataForNotification!['ID_Ligne_Transport'] as String?;
+        if (idLigne != null) {
+          await sendStatusNotification(
+            idLigneTransport: idLigne,
+            newStatus: 'Validée',
+            driverName: operationDataForNotification!['Driver'] as String?,
+            clientName: operationDataForNotification!['Client'] as String?, // Assurez-vous que ce champ existe
+          );
+        }
+      }
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Opération archivée et déplacée dans l\'historique.')),
@@ -117,6 +155,132 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
               onPressed: () {
                 Navigator.of(dialogContext).pop(); // Fermer le dialogue
                 _archiveOperation(operationDocId); // Procéder à l'archivage
+              },
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showValidationDialog(String operationDocId) async {
+    if (!mounted) return;
+
+    return showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text("Valider l'opération terminée"),
+          content: const Text(
+              "Voulez-vous valider et archiver cette opération, ou la refuser ?"),
+          actions: <Widget>[
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              child: const Text('Refuser'),
+              onPressed: () async {
+                Navigator.of(dialogContext).pop();
+                try {
+                  await _firestore
+                      .collection('ops_ligne_transport')
+                      .doc(operationDocId)
+                      .update({'validation_status': 'refused'});
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                          content: Text('Opération marquée comme refusée.')),
+                    );
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Erreur: $e')),
+                    );
+                  }
+                }
+              },
+            ),
+            ElevatedButton(
+              child: const Text("Valider l'opération"),
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                _archiveOperation(operationDocId);
+              },
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _updateDriverStatus(String docId, String newStatus, String typeTrajet) async {
+    try {
+      final isReturnStatus = _returnStatuses.any((s) => s.label == newStatus);
+      String fieldToUpdate;
+
+      if (typeTrajet == 'Allée_Retour' && isReturnStatus) {
+        fieldToUpdate = 'statut_retour';
+      } else {
+        fieldToUpdate = 'statut_driver';
+      }
+
+      await _firestore.collection('ops_ligne_transport').doc(docId).update({
+        fieldToUpdate: newStatus,
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Statut mis à jour vers "$newStatus".')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Erreur lors de la mise à jour du statut : $e")),
+        );
+      }
+    }
+  }
+
+  Future<void> _showUpdateStatusDialog(String docId, String currentDriverStatus, String currentReturnStatus, String typeTrajet) async {
+    String? selectedStatus = typeTrajet == 'Allée_Retour' && currentReturnStatus.isNotEmpty ? currentReturnStatus : currentDriverStatus;
+    final allStatuses = [..._statuses.map((s) => s.label)];
+    if (typeTrajet == 'Allée_Retour') {
+      allStatuses.addAll(_returnStatuses.map((s) => s.label));
+    }
+
+    return showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Modifier le statut du chauffeur'),
+          content: DropdownButtonFormField<String>(
+            value: selectedStatus,
+            items: allStatuses.map((String status) {
+              return DropdownMenuItem<String>(
+                value: status,
+                child: Text(status),
+              );
+            }).toList(),
+            onChanged: (newValue) {
+              selectedStatus = newValue;
+            },
+            decoration: const InputDecoration(
+              labelText: 'Nouveau statut',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              child: const Text('Annuler'),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+            ),
+            ElevatedButton(
+              child: const Text('Mettre à jour'),
+              onPressed: () {
+                if (selectedStatus != null) {
+                  Navigator.of(dialogContext).pop();
+                  _updateDriverStatus(docId, selectedStatus!, typeTrajet);
+                }
               },
             ),
           ],
@@ -189,7 +353,7 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 8),
                 Expanded(
                   child: ElevatedButton.icon(
                     onPressed: () {
@@ -199,6 +363,24 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
                     },
                     icon: const Icon(Icons.people),
                     label: const Text('Clients'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color.fromARGB(255, 169, 5, 5),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(MaterialPageRoute(
+                        builder: (context) => const HistoryScreen(),
+                      ));
+                    },
+                    icon: const Icon(Icons.history),
+                    label: const Text('Historique'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color.fromARGB(255, 169, 5, 5),
                       foregroundColor: Colors.white,
@@ -250,32 +432,62 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
           ));
         }
 
-        var operations = snapshot.data!.docs;
+        List<DocumentSnapshot> operations = snapshot.data!.docs;
+
+        // 1. Grouper les opérations par ID_Ops
+        final groupedByOpsId = <String, List<DocumentSnapshot>>{};
+        for (final doc in operations) {
+          final data = doc.data() as Map<String, dynamic>;
+          final idOps = data['ID_Ops'] as String? ?? 'Sans ID_Ops';
+          (groupedByOpsId[idOps] ??= []).add(doc);
+        }
+
+        // 2. Trier les groupes par clé ID_Ops (ordre alphanumérique)
+        final sortedKeys = groupedByOpsId.keys.toList()..sort();
+
+        // 3. Trier à l'intérieur de chaque groupe et aplatir la liste
+        final sortedOperations = <DocumentSnapshot>[];
+        for (final key in sortedKeys) {
+          final group = groupedByOpsId[key]!;
+          group.sort((a, b) {
+            final dataA = a.data() as Map<String, dynamic>;
+            final dataB = b.data() as Map<String, dynamic>;
+            final hasStatutA = dataA['Statut_Trajet'] != null;
+            final hasStatutB = dataB['Statut_Trajet'] != null;
+
+            if (hasStatutA && !hasStatutB) return -1; // A (avec statut) vient avant B (sans)
+            if (!hasStatutA && hasStatutB) return 1;  // B vient avant A
+            return 0; // Conserver l'ordre si les deux ont ou n'ont pas de statut
+          });
+          sortedOperations.addAll(group);
+        }
+
+        var displayOperations = sortedOperations;
 
         if (_searchQuery.isNotEmpty) {
           final query = _searchQuery.toLowerCase();
-          operations = operations.where((doc) {
+          displayOperations = displayOperations.where((doc) {
             final data = doc.data() as Map<String, dynamic>;
             final driverName = (data['Driver'] as String? ?? '').toLowerCase();
             final tractorCode = (data['Tracteur'] as String? ?? '').toLowerCase();
-            final idLigne =
-                (data['ID_Ligne_Transport'] as String? ?? '').toLowerCase();
-            final refLigne =
-                (data['Ref_Ligne_Transport'] as String? ?? '').toLowerCase();
+            final idLigne = (data['ID_Ligne_Transport'] as String? ?? '').toLowerCase();
+            final refLigne = (data['Ref_Ligne_Transport'] as String? ?? '').toLowerCase();
+            final idOps = (data['ID_Ops'] as String? ?? '').toLowerCase();
 
             return driverName.contains(query) ||
                 tractorCode.contains(query) ||
                 idLigne.contains(query) ||
-                refLigne.contains(query);
+                refLigne.contains(query) ||
+                idOps.contains(query);
           }).toList();
         }
 
-        if (operations.isEmpty && _searchQuery.isNotEmpty) {
+        if (displayOperations.isEmpty) {
           return const Center(child: Padding(padding: EdgeInsets.all(16.0), child: Text('Aucun résultat pour cette recherche.')));
         }
 
         return Column(
-          children: operations.map((doc) {
+          children: displayOperations.map((doc) {
             final data = doc.data() as Map<String, dynamic>;
             return _buildOperationCard(context, doc.id, data, showArchiveButton: showArchiveButton);
           }).toList(),
@@ -293,10 +505,11 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
     final String lieuDechargement = data['Lieu_Dechargement'] ?? '?';
     final String description = data['description'] ?? 'Pas de description.';
     final String typeTrajet = data['Type_Trajet'] as String? ?? 'Allée';
+    final String Ref_Transport = data['Ref_Ligne_Transport'] as String? ?? 'Pas de référence';
+    final String statutDriver = data['statut_driver'] as String? ?? '';
 
     // Logique pour l'archivage conditionnel
     final String statutRetour = data['statut_retour'] as String? ?? '';
-    final String statutDriver = data['statut_driver'] as String? ?? '';
 
     bool canArchive;
     if (typeTrajet == 'Allée_Retour') {
@@ -305,6 +518,25 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
     } else {
       // Pour les 'Allée' ou 'Retour' simples, on archive dès que le déchargement est terminé
       canArchive = (statutDriver == 'Déchargement terminé');
+    }
+
+    // Logique pour l'alerte hors ligne
+    final Timestamp? lastLocationUpdate = data['last_location_update'] as Timestamp?;
+    bool isDriverOffline = false;
+    // L'alerte se déclenche si la mission est active (commencée mais pas encore archivable)
+    // et que l'application du chauffeur ne communique plus.
+    final bool isMissionActive = statutDriver.isNotEmpty && !canArchive;
+
+    if (isMissionActive) {
+      if (lastLocationUpdate != null) {
+        // Si la dernière localisation date de plus de 5 minutes.
+        if (DateTime.now().difference(lastLocationUpdate.toDate()).inMinutes > 5) {
+          isDriverOffline = true;
+        }
+      } else {
+        // Si la mission est active mais qu'aucune localisation n'a jamais été reçue.
+        isDriverOffline = true;
+      }
     }
 
     return Card(
@@ -344,6 +576,11 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
                     ],
                   ),
                 ),
+                if (isDriverOffline)
+                  const Tooltip(
+                    message: "Alerte : Le chauffeur semble hors ligne (dernière localisation > 5min).",
+                    child: Icon(Icons.warning_amber_rounded, color: Colors.red),
+                  ),
               ],
             ),
           ),
@@ -359,6 +596,16 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
                     color: Colors.black87,
                     fontSize: 16,
                   ),
+                  
+                ),
+                 Text(
+                  Ref_Transport ?? 'Ref non définie',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black87,
+                    fontSize: 16,
+                  ),
+                  
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -384,41 +631,72 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
                   _buildReturnStatusInfo(statutRetour),
                 ],
                 const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    OutlinedButton.icon(
-                      onPressed: idLigne != null
-                          ? () {
-                              Navigator.of(context).push(MaterialPageRoute(
-                                builder: (context) => MapScreen(idLigneTransport: idLigne),
-                              ));
-                            }
-                          : null,
-                      icon: const Icon(Icons.map_outlined),
-                      label: const Text('Voir Trajet'),
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: Color.fromARGB(255, 169, 5, 5)),
-                        foregroundColor: const Color.fromARGB(255, 169, 5, 5),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                    ),
-                    if (showArchiveButton) ...[
-                      const SizedBox(width: 8),
-                      ElevatedButton.icon(
-                        onPressed:
-                            canArchive ? () => _showArchiveConfirmationDialog(docId) : null,
-                        icon: const Icon(Icons.inventory_2),
-                        label: const Text('Archiver'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.purple,
-                          foregroundColor: Colors.white,
-                          disabledBackgroundColor: Colors.purple.withOpacity(0.4),
-                          disabledForegroundColor: Colors.white70,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: idLigne != null
+                              ? () {
+                                  Navigator.of(context).push(MaterialPageRoute(
+                                    builder: (context) => MapScreen(idLigneTransport: idLigne),
+                                  ));
+                                }
+                              : null,
+                          icon: const Icon(Icons.map_outlined),
+                          label: const Text('Voir Trajet'),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Color.fromARGB(255, 169, 5, 5)),
+                            foregroundColor: const Color.fromARGB(255, 169, 5, 5),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
                         ),
-                      ),
-                    ],
+                        if (showArchiveButton) ...[
+                          const SizedBox(width: 8),
+                          ElevatedButton.icon(
+                            onPressed: canArchive ? () => _showValidationDialog(docId) : null,
+                            icon: const Icon(Icons.check_circle_outline),
+                            label: const Text('À Valider'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.green.shade700,
+                              foregroundColor: Colors.white,
+                              disabledBackgroundColor:
+                                  Colors.green.withOpacity(0.4),
+                              disabledForegroundColor: Colors.white70,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => _showUpdateStatusDialog(docId, statutDriver, statutRetour, typeTrajet),
+                          icon: const Icon(Icons.edit),
+                          label: const Text('Statut'),
+                          style: TextButton.styleFrom(foregroundColor: Colors.orange.shade800),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton.icon(
+                          onPressed: () {
+                            Navigator.of(context).push(MaterialPageRoute(
+                              builder: (context) => ProofViewerScreen(
+                                operationDocId: docId,
+                                idLigneTransport: idLigne,
+                              ),
+                            ));
+                          },
+                          icon: const Icon(Icons.attach_file),
+                          label: const Text('Docs'),
+                          style: TextButton.styleFrom(foregroundColor: Colors.blue.shade700),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ],

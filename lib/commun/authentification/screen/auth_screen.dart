@@ -114,7 +114,12 @@ class _AuthScreenState extends State<AuthScreen> {
 
     if (kIsWeb) {
       try {
-        // Sur le web, on utilise reCAPTCHA. Assurez-vous d'avoir un div avec id='recaptcha-container' dans votre index.html
+        // NOTE POUR LA CONFIGURATION WEB :
+        // Sur le web, on utilise reCAPTCHA. Assurez-vous que votre fichier `web/index.html`
+        // contient un conteneur pour reCAPTCHA dans le body, comme ceci :
+        // <body>
+        //   <div id="recaptcha-container"></div>
+        //   ...
         _confirmationResult = await _auth.signInWithPhoneNumber(phoneNumber);
         setState(() {
           _isLoading = false;
@@ -126,7 +131,11 @@ class _AuthScreenState extends State<AuthScreen> {
         _handleError("Une erreur inattendue est survenue lors de l'envoi du code.");
       }
     } else {
-      // Logique existante pour mobile
+      // NOTE POUR LA CONFIGURATION NATIVE (MOBILE) :
+      // - Android : Assurez-vous que les empreintes SHA-1 et SHA-256 de votre keystore
+      //   sont ajoutées dans les paramètres de votre projet sur la console Firebase.
+      // - iOS : La vérification automatique (silent push notifications) nécessite la configuration
+      //   des APNs (Apple Push Notification service). Suivez la documentation Firebase pour cela.
       await _auth.verifyPhoneNumber(
         phoneNumber: phoneNumber,
         verificationCompleted: (PhoneAuthCredential credential) async {
@@ -228,6 +237,19 @@ class _AuthScreenState extends State<AuthScreen> {
       return;
     }
 
+    // Si la connexion se fait par téléphone (OTP), on redirige directement
+    // vers l'écran d'accueil principal (HomeScreen) sans vérifier le rôle.
+    if (!_isEmailMode) {
+      if (mounted) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
+          (Route<dynamic> route) => false,
+        );
+      }
+      return; // On arrête l'exécution ici.
+    }
+
+    // La logique ci-dessous ne s'applique que pour la connexion par email.
     try {
       final String role = await _userService.getUserRole(user);
 

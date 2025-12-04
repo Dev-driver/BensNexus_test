@@ -444,15 +444,12 @@ class _HomeScreenState extends State<HomeScreen> {
           // On propose à l'utilisateur d'activer la permission "Toujours" pour un meilleur suivi.
           await showDialog(
             context: context,
+            barrierDismissible: false,
             builder: (BuildContext context) => AlertDialog(
               title: const Text('Améliorer le suivi de localisation'),
               content: const Text(
                   'Pour garantir un suivi fiable même lorsque l\'application est en arrière-plan, veuillez mettre à jour la permission vers "Toujours autoriser" dans les paramètres.'),
               actions: <Widget>[
-                TextButton(
-                  child: const Text('Plus tard'),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
                 ElevatedButton(
                   child: const Text('Ouvrir les paramètres'),
                   onPressed: () async {
@@ -676,6 +673,14 @@ class _HomeScreenState extends State<HomeScreen> {
         'position': GeoPoint(position.latitude, position.longitude),
         'timestamp': Timestamp.now(),
       });
+
+      // Met à jour le document principal de l'opération avec le dernier timestamp de localisation.
+      if (_operationDocId != null) {
+        await _firestore.collection('ops_ligne_transport').doc(_operationDocId).set(
+          {'last_location_update': FieldValue.serverTimestamp()},
+          SetOptions(merge: true),
+        );
+      }
     } catch (e) {
       // Affiche une erreur dans la console si l'envoi échoue,
       // sans interrompre l'utilisateur.
