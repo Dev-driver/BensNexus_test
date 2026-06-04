@@ -1,19 +1,22 @@
 import 'package:bensnexus/commun/authentification/auth_gate.dart';
 import 'package:bensnexus/commun/authentification/screen/auth_screen.dart';
 import 'package:bensnexus/commun/authentification/screen/onboarding_screen.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-
-// Import pour le formatage des dates en français
 import 'package:intl/date_symbol_data_local.dart';
-// Importations Firebase
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
 
 Future<void> main() async {
-  // Assure que les bindings Flutter sont prêts
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('fr_FR', null);
-  // Initialise Firebase
   await Firebase.initializeApp();
+  // En production, remplacer androidProvider par AndroidProvider.playIntegrity
+  // et appleProvider par AppleProvider.deviceCheck.
+  await FirebaseAppCheck.instance.activate(
+    androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
+    appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.deviceCheck,
+  );
   runApp(const MyApp());
 }
 

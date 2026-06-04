@@ -27,14 +27,23 @@ class UserService {
 
       final phoneNumber = user.phoneNumber;
       // 2. Si non trouvé par email, vérifier par numéro de téléphone.
+      // BUG CRITIQUE 3 : tester les variantes du numéro (format international +221XXXXXXXX
+      // et format local XXXXXXXX) pour éviter qu'un admin connecté par OTP arrive sur l'écran chauffeur.
       if (phoneNumber != null && phoneNumber.isNotEmpty) {
-        final adminQuery = await _firestore
-            .collection(_adminCollection)
-            .where('numero', isEqualTo: phoneNumber)
-            .limit(1)
-            .get();
-        if (adminQuery.docs.isNotEmpty) {
-          return 'admin';
+        final List<String> phoneVariants = [phoneNumber];
+        if (phoneNumber.startsWith('+221')) {
+          phoneVariants.add(phoneNumber.substring(4));
+        } else if (!phoneNumber.startsWith('+')) {
+          phoneVariants.add('+221$phoneNumber');
+        }
+
+        for (final variant in phoneVariants) {
+          final adminQuery = await _firestore
+              .collection(_adminCollection)
+              .where('numero', isEqualTo: variant)
+              .limit(1)
+              .get();
+          if (adminQuery.docs.isNotEmpty) return 'admin';
         }
       }
 

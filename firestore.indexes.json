@@ -1,0 +1,61 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "incidents_ops",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ID_Ops", "order": "ASCENDING" },
+        { "fieldPath": "is_viewed", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "incidents_ops",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "is_viewed", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "incidents_ops",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ID_Ligne_Transport", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "ops_ligne_transport",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "Statut_Trajet", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "ops_ligne_transport",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "statut_driver", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "historique",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "date_archivage", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "docs_upload",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ID_Ligne_Transport", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

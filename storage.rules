@@ -1,0 +1,44 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+    function isAudio() {
+      return request.resource.contentType.matches('audio/.*');
+    }
+    function maxSize(mb) {
+      return request.resource.size <= mb * 1024 * 1024;
+    }
+
+    // Photos de profil : lecture publique, écriture par le propriétaire uniquement.
+    match /users/{userId}/profile/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(userId) && isImage() && maxSize(5);
+    }
+
+    // Documents / justificatifs liés aux opérations.
+    match /ops/{operationId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && (isImage() || isAudio()) && maxSize(20);
+    }
+
+    // Notes vocales des incidents.
+    match /incidents/{incidentId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isAudio() && maxSize(10);
+    }
+
+    // Tout autre chemin : refusé par défaut.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

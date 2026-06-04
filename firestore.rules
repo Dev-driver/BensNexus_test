@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Utilitaires
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isAdmin() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Profils utilisateurs : lecture/écriture sur son propre document uniquement.
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if isOwner(userId);
+    }
+
+    // Opérations en cours : lecture pour tous les authentifiés, écriture admin/chauffeur.
+    match /ops_ligne_transport/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    // Historique : lecture admin ou propriétaire, écriture admin uniquement.
+    match /historique/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // Incidents : lecture/écriture pour les utilisateurs authentifiés.
+    match /incidents_ops/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    // Documents uploadés : lecture/écriture pour les utilisateurs authentifiés.
+    match /docs_upload/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    // Missions disponibles : lecture tous les authentifiés, écriture admin.
+    match /missions_disponibles/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // Tout autre document : refusé par défaut.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

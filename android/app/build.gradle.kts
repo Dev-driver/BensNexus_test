@@ -5,7 +5,6 @@ plugins {
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
-    // Ajout du plugin Google Services pour Firebase
     id("com.google.gms.google-services")
 }
 
@@ -18,45 +17,63 @@ if (localPropertiesFile.exists()) {
     }
 }
 
+// Charge les propriétés de signature depuis keystore.properties (non suivi par git)
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties()
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.inputStream().use { stream ->
+        keystoreProperties.load(stream)
+    }
+}
+
 android {
-    namespace = "com.example.bensnexus"
-    compileSdk = flutter.compileSdkVersion
-    // Forcer la version du NDK requise par les plugins Firebase.
+    namespace = "com.bensgroupe.bensnexus"
+    compileSdk = 36
     ndkVersion = "27.0.12077973"
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
     }
 
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_11.toString()
+        jvmTarget = "1.8"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (keystorePropertiesFile.exists()) {
+                keyAlias = keystoreProperties["keyAlias"] as String
+                keyPassword = keystoreProperties["keyPassword"] as String
+                storeFile = file(keystoreProperties["storeFile"] as String)
+                storePassword = keystoreProperties["storePassword"] as String
+            }
+        }
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.bensnexus"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        // La plupart des SDK Firebase nécessitent une version minimale de 21.
-        // Le plugin geolocator (>= 11.0.0) requiert une version minimale de 24.
+        // IMPORTANT : Modifier cette valeur => nouvelle entrée sur le Play Store.
+        applicationId = "com.bensgroupe.bensnexus"
         minSdk = 24
-        targetSdk = flutter.targetSdkVersion
+        targetSdk = 34
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-
-        // Active le multidex, souvent nécessaire avec les bibliothèques Firebase.
         multiDexEnabled = true
-
-        // Rend la clé API disponible pour le AndroidManifest.xml
         manifestPlaceholders["MAPS_API_KEY"] = localProperties.getProperty("MAPS_API_KEY") ?: ""
+        ndk {
+            abiFilters += listOf("x86_64")
+        }
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (keystorePropertiesFile.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }
@@ -66,14 +83,27 @@ flutter {
 }
 
 dependencies {
-    // Importer la Bill of Materials (BOM) de Firebase pour gérer les versions des dépendances.
-    // Utilise la dernière version disponible pour une meilleure compatibilité.
-    implementation(platform("com.google.firebase:firebase-bom:33.2.0"))
-
-    // Ajouter les dépendances pour les produits Firebase que vous souhaitez utiliser.
-    // Pas besoin de spécifier de version, la BOM s'en occupe.
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-analytics")
     implementation("com.google.firebase:firebase-auth")
-    // Ajoutez ici d'autres dépendances Firebase (ex: "com.google.firebase:firebase-firestore")
-    
+    // App Check – utiliser play-integrity en production, debug en développement.
+    implementation("com.google.firebase:firebase-appcheck-playintegrity")
+    implementation("com.google.firebase:firebase-appcheck-debug")
+    implementation("androidx.core:core-ktx:1.13.1")
+}
+
+configurations.all {
+    resolutionStrategy.eachDependency {
+        when (requested.group) {
+            "androidx.core" -> {
+                if (requested.name.startsWith("core")) useVersion("1.13.1")
+            }
+            "androidx.activity" -> {
+                if (requested.name.startsWith("activity")) useVersion("1.9.0")
+            }
+            "androidx.browser" -> {
+                if (requested.name == "browser") useVersion("1.8.0")
+            }
+        }
+    }
 }

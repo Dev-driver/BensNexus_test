@@ -1,13 +1,16 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
 import 'package:bensnexus/MailAlert.dart';
-import 'package:bensnexus/proof_viewer_screen.dart';
-import 'package:bensnexus/map_screen.dart';
+import 'package:bensnexus/available_missions_admin_screen.dart';
 import 'package:bensnexus/commun/authentification/screen/auth_screen.dart';
 import 'package:bensnexus/client/all_operations_screen.dart';
-import 'package:bensnexus/client/clients_list_screen.dart';
+import 'package:bensnexus/incidents_screen.dart';
 import 'package:bensnexus/history_screen.dart';
-import 'package:flutter/material.dart';
+import 'package:bensnexus/core/constants/app_colors.dart';
+import 'package:bensnexus/core/constants/status_info.dart';
+import 'package:bensnexus/widgets/admin_operation_card.dart';
 
 class HomeScreenAdmin extends StatefulWidget {
   const HomeScreenAdmin({super.key});
@@ -16,34 +19,19 @@ class HomeScreenAdmin extends StatefulWidget {
   State<HomeScreenAdmin> createState() => _HomeScreenAdminState();
 }
 
-class _StatusInfo {
-  const _StatusInfo({required this.label, required this.icon, required this.color});
-  final String label;
-  final IconData icon;
-  final Color color;
-}
-
-const List<_StatusInfo> _statuses = [
-  _StatusInfo(label: 'En Chargement', icon: Icons.unarchive_outlined, color: Colors.red),
-  _StatusInfo(label: 'En route', icon: Icons.local_shipping, color: Colors.orange),
-  _StatusInfo(label: 'Arrivé sur site', icon: Icons.location_on, color: Colors.blue),
-  _StatusInfo(label: 'Déchargement terminé', icon: Icons.archive_outlined, color: Colors.green),
-];
-
-const List<_StatusInfo> _returnStatuses = [
-  _StatusInfo(label: 'En retour', icon: Icons.u_turn_left, color: Colors.purple),
-  _StatusInfo(label: 'Arrivé en restitution', icon: Icons.local_parking, color: Colors.teal),
-];
-
-class _HomeScreenAdminState extends State<HomeScreenAdmin> {
+class _HomeScreenAdminState extends State<HomeScreenAdmin> with SingleTickerProviderStateMixin {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
   Stream<QuerySnapshot>? _ongoingOperationsStream;
   Stream<QuerySnapshot>? _archivableOperationsStream;
+  late final Stream<Map<String, String>> _unreadIncidentStream;
 
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  Timer? _debounce;
+
+  late final AnimationController _incidentAnimationController;
 
   @override
   void initState() {
@@ -58,19 +46,40 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
         .where('statut_driver', isEqualTo: 'Déchargement terminé')
         .snapshots();
 
+    _unreadIncidentStream = _firestore
+        .collection('incidents_ops')
+        .where('is_viewed', isEqualTo: false)
+        .snapshots()
+        .map((snapshot) {
+          final result = <String, String>{};
+          for (final doc in snapshot.docs) {
+            final opsId = doc.data()['ID_Ops'] as String? ?? '';
+            if (opsId.isNotEmpty) result[opsId] = doc.id;
+          }
+          return result;
+        });
+
     _searchController.addListener(_onSearchChanged);
+
+    _incidentAnimationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    )..repeat(reverse: true);
   }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchController.removeListener(_onSearchChanged);
     _searchController.dispose();
+    _incidentAnimationController.dispose();
     super.dispose();
   }
 
   void _onSearchChanged() {
-    setState(() {
-      _searchQuery = _searchController.text;
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) setState(() => _searchQuery = _searchController.text);
     });
   }
 
@@ -132,36 +141,6 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
     }
   }
 
-  Future<void> _showArchiveConfirmationDialog(String operationDocId) async {
-    if (!mounted) return;
-
-    return showDialog<void>(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: const Text('Confirmer l\'archivage'),
-          content: const Text(
-              'Voulez-vous vraiment archiver cette opération ? Elle sera déplacée dans l\'historique.'),
-          actions: <Widget>[
-            TextButton(
-              child: const Text('Annuler'),
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-              },
-            ),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: Colors.red),
-              child: const Text('Archiver'),
-              onPressed: () {
-                Navigator.of(dialogContext).pop(); // Fermer le dialogue
-                _archiveOperation(operationDocId); // Procéder à l'archivage
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
 
   Future<void> _showValidationDialog(String operationDocId) async {
     if (!mounted) return;
@@ -214,7 +193,7 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
 
   Future<void> _updateDriverStatus(String docId, String newStatus, String typeTrajet) async {
     try {
-      final isReturnStatus = _returnStatuses.any((s) => s.label == newStatus);
+      final isReturnStatus = kReturnStatuses.any((s) => s.label == newStatus);
       String fieldToUpdate;
 
       if (typeTrajet == 'Allée_Retour' && isReturnStatus) {
@@ -243,9 +222,9 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
 
   Future<void> _showUpdateStatusDialog(String docId, String currentDriverStatus, String currentReturnStatus, String typeTrajet) async {
     String? selectedStatus = typeTrajet == 'Allée_Retour' && currentReturnStatus.isNotEmpty ? currentReturnStatus : currentDriverStatus;
-    final allStatuses = [..._statuses.map((s) => s.label)];
+    final allStatuses = [...kDriverStatuses.map((s) => s.label)];
     if (typeTrajet == 'Allée_Retour') {
-      allStatuses.addAll(_returnStatuses.map((s) => s.label));
+      allStatuses.addAll(kReturnStatuses.map((s) => s.label));
     }
 
     return showDialog<void>(
@@ -254,7 +233,7 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
         return AlertDialog(
           title: const Text('Modifier le statut du chauffeur'),
           content: DropdownButtonFormField<String>(
-            value: selectedStatus,
+            initialValue: selectedStatus,
             items: allStatuses.map((String status) {
               return DropdownMenuItem<String>(
                 value: status,
@@ -289,21 +268,140 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
     );
   }
 
+  Future<void> _addActualityUpdate(String operationDocId, String actuality) async {
+    try {
+      // Met à jour directement le document de l'opération avec le nouveau champ 'actualite'
+      await _firestore.collection('ops_ligne_transport').doc(operationDocId).update({
+        'actualite': actuality,
+        'timestamp_actualite': FieldValue.serverTimestamp(),
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text("Actualité de l'opération mise à jour : '$actuality'.")),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Erreur lors de l'enregistrement de l'actualité : $e")),
+        );
+      }
+    }
+  }
+
+  Future<void> _removeActualityUpdate(String operationDocId) async {
+    try {
+      // Supprime les champs 'actualite' et 'timestamp_actualite' du document
+      await _firestore.collection('ops_ligne_transport').doc(operationDocId).update({
+        'actualite': FieldValue.delete(),
+        'timestamp_actualite': FieldValue.delete(),
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("L'actualité de l'opération a été effacée.")),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Erreur lors de la suppression de l'actualité : $e")),
+        );
+      }
+    }
+  }
+
+  void _showActualityDialog(String operationDocId) {
+    final actualityController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text("Quelle est l'actualité ?"),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.build_circle_outlined, color: Colors.orange),
+                title: const Text('En panne'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _addActualityUpdate(operationDocId, 'En panne');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.hotel_outlined, color: Colors.blue),
+                title: const Text('En repos'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _addActualityUpdate(operationDocId, 'En repos');
+                },
+              ),
+              const Divider(),
+              TextField(
+                controller: actualityController,
+                decoration: const InputDecoration(
+                  labelText: 'Autre actualité',
+                  hintText: 'Saisir une actualité personnalisée...',
+                ),
+                autofocus: true,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+                _removeActualityUpdate(operationDocId);
+              },
+              child: const Text("Effacer", style: TextStyle(color: Colors.red)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Annuler'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (actualityController.text.trim().isNotEmpty) {
+                  Navigator.of(context).pop();
+                  _addActualityUpdate(operationDocId, actualityController.text.trim());
+                }
+              },
+              child: const Text('Valider'),
+            ),
+          ],
+        );
+      },
+    ).whenComplete(actualityController.dispose);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.grey.shade200,
       appBar: AppBar(
         title: const Text('Tableau de Bord Admin'),
-        backgroundColor: const Color.fromARGB(255, 169, 5, 5),
+        backgroundColor: AppColors.primary,
         actions: [
+          IconButton(
+            icon: const Icon(Icons.crisis_alert),
+            tooltip: 'Voir tous les incidents',
+            onPressed: () {
+              Navigator.of(context).push(MaterialPageRoute(
+                builder: (context) => const IncidentsScreen(),
+              ));
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.logout),
             onPressed: () async {
+              final navigator = Navigator.of(context);
               await _auth.signOut();
               if (!mounted) return;
-              // Rediriger vers la page de connexion et supprimer l'historique de navigation
-              Navigator.of(context).pushAndRemoveUntil(
+              navigator.pushAndRemoveUntil(
                 MaterialPageRoute(builder: (context) => const AuthScreen()),
                 (route) => false,
               );
@@ -311,7 +409,11 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
           ),
         ],
       ),
-      body: ListView(
+      body: StreamBuilder<Map<String, String>>(
+        stream: _unreadIncidentStream,
+        builder: (context, incidentSnapshot) {
+          final unreadIncidents = incidentSnapshot.data ?? {};
+          return ListView(
         padding: const EdgeInsets.all(8.0),
         children: [
           Padding(
@@ -344,9 +446,9 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
                       ));
                     },
                     icon: const Icon(Icons.list_alt),
-                    label: const Text('Opérations'),
+                    label: const Text('Ops en cours'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color.fromARGB(255, 169, 5, 5),
+                      backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -358,13 +460,13 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
                   child: ElevatedButton.icon(
                     onPressed: () {
                       Navigator.of(context).push(MaterialPageRoute(
-                        builder: (context) => const ClientsListScreen(),
+                        builder: (context) => const AvailableMissionsAdminScreen(),
                       ));
                     },
-                    icon: const Icon(Icons.people),
-                    label: const Text('Clients'),
+                    icon: const Icon(Icons.assignment_turned_in_outlined),
+                    label: const Text('Ops dispo'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color.fromARGB(255, 169, 5, 5),
+                      backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -382,7 +484,7 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
                     icon: const Icon(Icons.history),
                     label: const Text('Historique'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color.fromARGB(255, 169, 5, 5),
+                      backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -394,13 +496,17 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
           ),
           const SizedBox(height: 16),
           _buildSectionTitle(context, 'Opérations à Archiver'),
-          _buildOperationsList(_archivableOperationsStream, showArchiveButton: true),
+          _buildOperationsList(_archivableOperationsStream,
+              showArchiveButton: true, unreadIncidents: unreadIncidents),
           const SizedBox(height: 16),
           const Divider(thickness: 1),
           const SizedBox(height: 16),
           _buildSectionTitle(context, 'Opérations en cours'),
-          _buildOperationsList(_ongoingOperationsStream, showArchiveButton: false),
+          _buildOperationsList(_ongoingOperationsStream,
+              showArchiveButton: false, unreadIncidents: unreadIncidents),
         ],
+          );
+        },
       ),
     );
   }
@@ -415,7 +521,7 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
     );
   }
 
-  Widget _buildOperationsList(Stream<QuerySnapshot>? stream, {required bool showArchiveButton}) {
+  Widget _buildOperationsList(Stream<QuerySnapshot>? stream, {required bool showArchiveButton, required Map<String, String> unreadIncidents}) {
     return StreamBuilder<QuerySnapshot>(
       stream: stream,
       builder: (context, snapshot) {
@@ -489,273 +595,30 @@ class _HomeScreenAdminState extends State<HomeScreenAdmin> {
         return Column(
           children: displayOperations.map((doc) {
             final data = doc.data() as Map<String, dynamic>;
-            return _buildOperationCard(context, doc.id, data, showArchiveButton: showArchiveButton);
+            final String statutDriver = data['statut_driver'] as String? ?? '';
+            final String statutRetour = data['statut_retour'] as String? ?? '';
+            final String typeTrajet = data['Type_Trajet'] as String? ?? 'Allée';
+            final String? idOps = data['ID_Ops'] as String?;
+            final String? incidentDocId = idOps != null ? unreadIncidents[idOps] : null;
+            return AdminOperationCard(
+              docId: doc.id,
+              data: data,
+              showArchiveButton: showArchiveButton,
+              unreadIncidents: unreadIncidents,
+              incidentAnimationController: _incidentAnimationController,
+              onShowValidation: () => _showValidationDialog(doc.id),
+              onUpdateStatus: () => _showUpdateStatusDialog(doc.id, statutDriver, statutRetour, typeTrajet),
+              onShowActuality: () => _showActualityDialog(doc.id),
+              onMarkIncidentViewed: () {
+                if (incidentDocId != null) {
+                  _firestore.collection('incidents_ops').doc(incidentDocId).update({'is_viewed': true});
+                }
+              },
+            );
           }).toList(),
         );
       },
     );
   }
 
-  Widget _buildOperationCard(BuildContext context, String docId, Map<String, dynamic> data, {required bool showArchiveButton}) {
-    final String driverName = data['Driver'] ?? 'Chauffeur';
-    final String? profileImageUrl = data['image_driver'] as String?;
-    final String driverTractorCode = data['Tracteur'] ?? 'N/A';
-    final String? idLigne = data['ID_Ligne_Transport'] as String?;
-    final String lieuChargement = data['Lieu_Chargement'] ?? '?';
-    final String lieuDechargement = data['Lieu_Dechargement'] ?? '?';
-    final String description = data['description'] ?? 'Pas de description.';
-    final String typeTrajet = data['Type_Trajet'] as String? ?? 'Allée';
-    final String Ref_Transport = data['Ref_Ligne_Transport'] as String? ?? 'Pas de référence';
-    final String statutDriver = data['statut_driver'] as String? ?? '';
-
-    // Logique pour l'archivage conditionnel
-    final String statutRetour = data['statut_retour'] as String? ?? '';
-
-    bool canArchive;
-    if (typeTrajet == 'Allée_Retour') {
-      // Pour un 'Allée_Retour', on archive seulement quand le retour est terminé
-      canArchive = (statutRetour == 'Arrivé en restitution');
-    } else {
-      // Pour les 'Allée' ou 'Retour' simples, on archive dès que le déchargement est terminé
-      canArchive = (statutDriver == 'Déchargement terminé');
-    }
-
-    // Logique pour l'alerte hors ligne
-    final Timestamp? lastLocationUpdate = data['last_location_update'] as Timestamp?;
-    bool isDriverOffline = false;
-    // L'alerte se déclenche si la mission est active (commencée mais pas encore archivable)
-    // et que l'application du chauffeur ne communique plus.
-    final bool isMissionActive = statutDriver.isNotEmpty && !canArchive;
-
-    if (isMissionActive) {
-      if (lastLocationUpdate != null) {
-        // Si la dernière localisation date de plus de 5 minutes.
-        if (DateTime.now().difference(lastLocationUpdate.toDate()).inMinutes > 5) {
-          isDriverOffline = true;
-        }
-      } else {
-        // Si la mission est active mais qu'aucune localisation n'a jamais été reçue.
-        isDriverOffline = true;
-      }
-    }
-
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 4.0),
-      elevation: 4,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            color: const Color.fromARGB(255, 169, 5, 5),
-            padding: const EdgeInsets.all(12.0),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 25,
-                  backgroundColor: Colors.white,
-                  backgroundImage: (profileImageUrl != null && profileImageUrl.isNotEmpty) ? NetworkImage(profileImageUrl) : null,
-                  child: (profileImageUrl == null || profileImageUrl.isEmpty)
-                      ? const Icon(Icons.person, size: 30, color: Colors.grey)
-                      : null,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        driverName,
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
-                      ),
-                      Text(
-                        'Matricule: $driverTractorCode',
-                        style: const TextStyle(color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                ),
-                if (isDriverOffline)
-                  const Tooltip(
-                    message: "Alerte : Le chauffeur semble hors ligne (dernière localisation > 5min).",
-                    child: Icon(Icons.warning_amber_rounded, color: Colors.red),
-                  ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(12.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  idLigne ?? 'ID non défini',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black87,
-                    fontSize: 16,
-                  ),
-                  
-                ),
-                 Text(
-                  Ref_Transport ?? 'Ref non définie',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black87,
-                    fontSize: 16,
-                  ),
-                  
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  description,
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(child: _buildLocationInfo('Chargement', lieuChargement)),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 4.0),
-                      child: Icon(Icons.arrow_forward, color: Colors.grey, size: 20),
-                    ),
-                    Expanded(child: _buildLocationInfo('Déchargement', lieuDechargement)),
-                  ],
-                ),
-                // Affiche le statut du retour si c'est un transport de type Allée_Retour
-                if (typeTrajet == 'Allée_Retour') ...[
-                  const SizedBox(height: 8),
-                  const Divider(),
-                  const SizedBox(height: 8),
-                  _buildReturnStatusInfo(statutRetour),
-                ],
-                const SizedBox(height: 20),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: idLigne != null
-                              ? () {
-                                  Navigator.of(context).push(MaterialPageRoute(
-                                    builder: (context) => MapScreen(idLigneTransport: idLigne),
-                                  ));
-                                }
-                              : null,
-                          icon: const Icon(Icons.map_outlined),
-                          label: const Text('Voir Trajet'),
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: Color.fromARGB(255, 169, 5, 5)),
-                            foregroundColor: const Color.fromARGB(255, 169, 5, 5),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                        if (showArchiveButton) ...[
-                          const SizedBox(width: 8),
-                          ElevatedButton.icon(
-                            onPressed: canArchive ? () => _showValidationDialog(docId) : null,
-                            icon: const Icon(Icons.check_circle_outline),
-                            label: const Text('À Valider'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.green.shade700,
-                              foregroundColor: Colors.white,
-                              disabledBackgroundColor:
-                                  Colors.green.withOpacity(0.4),
-                              disabledForegroundColor: Colors.white70,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        TextButton.icon(
-                          onPressed: () => _showUpdateStatusDialog(docId, statutDriver, statutRetour, typeTrajet),
-                          icon: const Icon(Icons.edit),
-                          label: const Text('Statut'),
-                          style: TextButton.styleFrom(foregroundColor: Colors.orange.shade800),
-                        ),
-                        const SizedBox(width: 8),
-                        TextButton.icon(
-                          onPressed: () {
-                            Navigator.of(context).push(MaterialPageRoute(
-                              builder: (context) => ProofViewerScreen(
-                                operationDocId: docId,
-                                idLigneTransport: idLigne,
-                              ),
-                            ));
-                          },
-                          icon: const Icon(Icons.attach_file),
-                          label: const Text('Docs'),
-                          style: TextButton.styleFrom(foregroundColor: Colors.blue.shade700),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLocationInfo(String label, String location) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(color: Colors.grey.shade600, fontSize: 12, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          location,
-          style: const TextStyle(color: Colors.black87, fontSize: 14),
-          overflow: TextOverflow.ellipsis,
-        ),
-      ],
-    );
-  }
-
-  /// Construit un widget pour afficher le statut du trajet retour.
-  Widget _buildReturnStatusInfo(String status) {
-    IconData icon;
-    Color color;
-    String text = status.isNotEmpty ? status : "En attente du retour";
-
-    switch (status) {
-      case 'En retour':
-        icon = Icons.undo;
-        color = Colors.orange.shade700;
-        break;
-      case 'Arrivé en restitution':
-        icon = Icons.local_parking;
-        color = Colors.teal;
-        break;
-      default:
-        icon = Icons.hourglass_empty;
-        color = Colors.grey.shade600;
-    }
-
-    return Row(
-      children: [
-        Icon(icon, color: color, size: 20),
-        const SizedBox(width: 8),
-        Text(
-          "Statut Retour:",
-          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey.shade800),
-        ),
-        const SizedBox(width: 4),
-        Text(text, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 14)),
-      ],
-    );
-  }
 }

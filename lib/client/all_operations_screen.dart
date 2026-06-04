@@ -104,8 +104,10 @@ class _AllOperationsScreenState extends State<AllOperationsScreen> {
           ),
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              // Ce stream affiche toutes les opérations.
-              stream: _firestore.collection('ops_ligne_transport').snapshots(),
+              stream: _firestore
+                  .collection('ops_ligne_transport')
+                  .limit(50)
+                  .snapshots(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());

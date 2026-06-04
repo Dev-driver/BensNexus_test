@@ -100,11 +100,12 @@ class RoleDispatcher extends StatelessWidget {
         }
 
         if (snapshot.hasError || !snapshot.hasData || snapshot.data == 'logout') {
-          // En cas d'erreur ou si le rôle n'est pas trouvé, on déconnecte l'utilisateur
-          // pour éviter qu'il ne soit bloqué sur un écran de chargement ou d'erreur.
-          // La redirection vers AuthScreen sera gérée par le StreamBuilder parent qui écoute authStateChanges.
+          // BUG 10 : addPostFrameCallback au lieu de Future.microtask pour éviter
+          // un setState/signOut pendant le build (déclenchait des erreurs de frame).
           if (FirebaseAuth.instance.currentUser != null) {
-            Future.microtask(() => FirebaseAuth.instance.signOut());
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              FirebaseAuth.instance.signOut();
+            });
           }
           return const Scaffold(body: Center(child: Text("Erreur de vérification du rôle.")));
         }

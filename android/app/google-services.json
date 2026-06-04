@@ -1,18 +1,24 @@
 {
   "project_info": {
     "project_number": "334482962830",
+    "firebase_url": "https://bensnexus-4933d-default-rtdb.europe-west1.firebasedatabase.app",
     "project_id": "bensnexus-4933d",
     "storage_bucket": "bensnexus-4933d.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:334482962830:android:bbde1d21d5964bc6e54cdf",
+        "mobilesdk_app_id": "1:334482962830:android:9034e47e1b545571e54cdf",
         "android_client_info": {
-          "package_name": "com.example.bensnexus"
+          "package_name": "com.bensgroupe.bensnexus"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "334482962830-b747n7n9atepiao0o1rtk20h2625seiq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCwLyOYXpYsioRj2mTgZDIVVfJXjyGS2b8"
@@ -20,7 +26,41 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "334482962830-b747n7n9atepiao0o1rtk20h2625seiq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:334482962830:android:bbde1d21d5964bc6e54cdf",
+        "android_client_info": {
+          "package_name": "com.example.bensnexus"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "334482962830-b747n7n9atepiao0o1rtk20h2625seiq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCwLyOYXpYsioRj2mTgZDIVVfJXjyGS2b8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "334482962830-b747n7n9atepiao0o1rtk20h2625seiq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

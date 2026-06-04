@@ -15,12 +15,15 @@ Future<void> sendStatusNotification({
   String? clientName,
 }) async {
   const String serverUrl = 'https://bens-groupe.com/api/notification/statut';
+  // Token fourni via --dart-define=NOTIFICATION_API_TOKEN=<secret> au moment du build.
+  const String token = String.fromEnvironment('NOTIFICATION_API_TOKEN');
 
   try {
     final response = await http.post(
       Uri.parse(serverUrl),
       headers: {
         'Content-Type': 'application/json; charset=UTF-8',
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
       },
       body: jsonEncode({
         'ID_Ligne_Transport': idLigneTransport,
